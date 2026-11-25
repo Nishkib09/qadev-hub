@@ -1173,6 +1173,8 @@
           </div>
 
           <div id="analyzer-results" style="display:none; padding: 16px; background: var(--gray-light); border: 1px solid var(--gray-mid); border-radius: 8px;">
+            <div id="analyzer-ledger" style="margin-bottom:16px;"></div>
+            <h4 style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: rgba(31,27,27,0.5); margin-bottom: 8px;">Live estimate (all loaded audits, CSAT excluded)</h4>
             <div class="evidence-grid" aria-label="ROI evidence summary">
               <div class="evidence-card"><span>Pre-session audits</span><strong id="roi-pre-count">0</strong></div>
               <div class="evidence-card"><span>Post-session audits</span><strong id="roi-post-count">0</strong></div>
@@ -1646,7 +1648,7 @@
           <div class="form-grid">
             <div class="form-group">
               <label for="coach-field-date">Session Date *</label>
-              <input type="date" id="coach-field-date" class="form-input" required>
+              <input type="date" id="coach-field-date" class="form-input" required onchange="refreshCoachingBaseline()">
             </div>
             <div class="form-group">
               <label for="coach-field-time">Session Time *</label>
@@ -1654,7 +1656,7 @@
             </div>
             <div class="form-group">
               <label for="coach-field-agent">Agent Name *</label>
-              <select id="coach-field-agent" class="form-input" required onchange="syncCoachingAgentIdentity()">
+              <select id="coach-field-agent" class="form-input" required onchange="syncCoachingAgentIdentity(); refreshCoachingBaseline()">
                 <!-- populated -->
               </select>
             </div>
@@ -1675,7 +1677,7 @@
             </div>
             <div class="form-group">
               <label for="coach-field-focus">Focus Area *</label>
-              <select id="coach-field-focus" class="form-input" required>
+              <select id="coach-field-focus" class="form-input" required onchange="refreshCoachingBaseline()">
                 <!-- populated -->
               </select>
             </div>
@@ -1690,15 +1692,15 @@
             </div>
             <div class="score-pair">
               <div class="score-box">
-                <label for="coach-field-pre">Pre-Coaching QA Score (%) *</label>
-                <input type="number" id="coach-field-pre" class="form-input" min="0" max="100" step="0.1" placeholder="Baseline before coaching" required>
-                <span class="score-help">Pulled from the linked audit where available. This must exist before the intervention is logged.</span>
+                <label for="coach-field-pre">Pre-Coaching QA Score (%) <span style="font-weight:500;color:rgba(31,27,27,0.5)">auto</span></label>
+                <input type="number" id="coach-field-pre" class="form-input" min="0" max="100" step="0.1" placeholder="Filled from recent audits" data-auto="1" oninput="this.dataset.auto='0'">
+                <span class="score-help" id="coach-baseline-help">Picks up the agent's recent audits once an agent and date are chosen. You can overwrite it.</span>
               </div>
               <div class="score-arrow" aria-hidden="true">→</div>
               <div class="score-box">
                 <label for="coach-field-post">Post-Coaching QA Score (%)</label>
-                <input type="number" id="coach-field-post" class="form-input" min="0" max="100" step="0.1" placeholder="Add after a later re-audit">
-                <span class="score-help">Required only when the session is marked Completed. It must come from a later audit.</span>
+                <input type="number" id="coach-field-post" class="form-input" min="0" max="100" step="0.1" placeholder="Filled automatically at 30 days">
+                <span class="score-help">Filled automatically from audits in the 30 days after the session. Leave blank.</span>
               </div>
             </div>
             <div class="form-group">
@@ -2090,6 +2092,7 @@
               db.scorecards = response.scorecards || { inbound: [], outbound: [], survey: [], sms: [], email: [] };
               db.needsFeedback = response.needsFeedback || { needs: [], feedback: [] };
               db.deescalation = response.deescalation || [];
+              db.impact = response.impact || [];
               // Save local backup copy
               localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
             }
@@ -2281,6 +2284,7 @@
       }
       if (Number.isFinite(preScore)) {
         document.getElementById('coach-field-pre').value = Math.max(0, Math.min(100, preScore)).toFixed(1);
+        document.getElementById('coach-field-pre').dataset.auto = '0'; // keep the score from the linked audit
       }
       document.getElementById('coach-field-agent-email').value = agentEmail;
       document.getElementById('coach-field-source-audit-id').value = sourceAuditId;
@@ -2480,16 +2484,9 @@
       const pre = document.getElementById('coach-field-pre').value;
       const post = document.getElementById('coach-field-post').value;
       const status = document.getElementById('coach-field-status').value;
-      if (pre === '') {
-        alert('Add the pre-coaching score before saving this intervention.');
-        document.getElementById('coach-field-pre').focus();
-        return;
-      }
-      if (status === 'Completed' && post === '') {
-        alert('A completed coaching session requires a post-coaching score from a later audit. Use Follow-up Required if the re-audit is still pending.');
-        document.getElementById('coach-field-post').focus();
-        return;
-      }
+      // Pre and post scores are now filled by the script (ImpactLedger):
+      // the baseline is locked when a Completed session is saved, and the
+      // post score is added automatically 30 days later.
 
       const item = {
         id: document.getElementById('coach-field-id').value,
@@ -2556,6 +2553,45 @@
       if (connectionMode === 'sheets' && typeof google !== 'undefined' && google.script && google.script.run) {
         google.script.run.withFailureHandler(err => alert('Session saved, but follow-up documentation failed: ' + err.toString())).sendCoachingFollowupEmail(item, item.agentEmail);
       }
+    }
+
+    // Asks the script for the agent's baseline (last 5 audits, or 7-14 days in
+    // busy periods, per TrackerSettings) and fills the pre score unless the
+    // user has typed their own.
+    function refreshCoachingBaseline() {
+      const help = document.getElementById('coach-baseline-help');
+      const preField = document.getElementById('coach-field-pre');
+      const agentName = document.getElementById('coach-field-agent').value;
+      if (!agentName || !help || !preField) return;
+      const email = document.getElementById('coach-field-agent-email').value ||
+        (db.agents.find(a => a.agentName === agentName)?.emailAddress || '');
+      const date = document.getElementById('coach-field-date').value;
+      const focus = document.getElementById('coach-field-focus').value;
+      if (!(connectionMode === 'sheets' && typeof google !== 'undefined' && google.script && google.script.run && google.script.run.getBaselinePreview)) {
+        help.textContent = 'Baseline lookup needs the live Sheets connection.';
+        return;
+      }
+      help.textContent = 'Looking up recent audits…';
+      google.script.run
+        .withSuccessHandler(b => {
+          if (!b || b.error) { help.textContent = (b && b.error) || 'No baseline found.'; return; }
+          const fmt = v => (v === '' || v === null || v === undefined) ? '—' : `${v}%`;
+          const chans = Object.entries(b.byChannel || {}).filter(([, v]) => v !== '' && v !== null)
+            .map(([k, v]) => `${k} ${v}%`).join(' · ');
+          if (b.combined === '' || !b.n) {
+            help.textContent = 'No audits found in the baseline window. Enter a score by hand if you have one.';
+            return;
+          }
+          if (preField.value === '' || preField.dataset.auto !== '0') {
+            preField.value = Number(b.combined).toFixed(1);
+            preField.dataset.auto = '1';
+          }
+          help.textContent = `Combined ${fmt(b.combined)} from ${b.n} audits (CSAT excluded)` +
+            (b.focus !== '' ? ` · focus area ${fmt(b.focus)}` : '') +
+            (chans ? ` · ${chans}` : '') + ` · ${b.window}`;
+        })
+        .withFailureHandler(err => { help.textContent = 'Baseline lookup failed: ' + err; })
+        .getBaselinePreview(email || agentName, date, focus);
     }
 
     function syncCoachingAgentIdentity() {
@@ -4648,6 +4684,52 @@
       return mappedKeywords;
     }
 
+    // Saved before/after results from the ImpactLedger tab (filled by the
+    // script: pre score locked at logging, post at 7/14/30 days).
+    function renderLedgerPanel(mode, sessionId) {
+      const box = document.getElementById('analyzer-ledger');
+      if (!box) return;
+      const rows = (db.impact || []).filter(r => String(r.sessionId) === String(sessionId));
+      const v = x => (x === '' || x === null || x === undefined) ? '—' : `${x}%`;
+      const n = x => (x === '' || x === null || x === undefined) ? '' : ` <span style="color:rgba(31,27,27,0.5)">(${x})</span>`;
+      const tag = o => {
+        const c = { Improved: 'var(--leafy)', Sustained: 'var(--progressive)', Declined: 'var(--carrot)', Flat: 'var(--carrot)' }[o] || 'rgba(31,27,27,0.5)';
+        return o ? `<strong style="color:${c}">${escapeHtml(o)}</strong>` : '<span style="color:rgba(31,27,27,0.5)">Pending 30 days</span>';
+      };
+      if (!rows.length) {
+        box.innerHTML = `<div class="evidence-note">No saved result yet. Results are saved when the session is marked <strong>Completed</strong>, and the daily refresh adds post scores at 7, 14 and 30 days.</div>`;
+        return;
+      }
+      const chans = ['Inbound', 'Outbound', 'SMS', 'Email'];
+      const chanKey = c => ({ Inbound: 'Inbound', Outbound: 'Outbound', SMS: 'Sms', Email: 'Email' })[c];
+      const body = rows.map(r => {
+        const perChan = chans.map(c => {
+          const pre = r['pre' + chanKey(c)], post = r['post30d' + chanKey(c)];
+          return (pre === '' && post === '') || (pre === undefined && post === undefined) ? '' : `${c} ${v(pre)} → ${v(post)}`;
+        }).filter(Boolean).join('<br>');
+        const csat = (r.preCsatSurvey !== '' || r.post30dCsatSurvey !== '') ? `CSAT Survey ${v(r.preCsatSurvey)} → ${v(r.post30dCsatSurvey)}` : '—';
+        const conf = (r.confidencePre15 !== '' || r.confidencePost15 !== '') ? `${r.confidencePre15 || '—'} → ${r.confidencePost15 || '—'} /5` : '—';
+        return `<tr>
+          <td><strong>${escapeHtml(r.agentName || r.agentEmail || '')}</strong></td>
+          <td>${v(r.preCombined)}${n(r.preAuditsN)}</td>
+          <td>${v(r.post7dCombined)}${n(r.post7dAuditsN)}</td>
+          <td>${v(r.post14dCombined)}${n(r.post14dAuditsN)}</td>
+          <td>${v(r.post30dCombined)}${n(r.post30dAuditsN)}</td>
+          <td>${v(r.preFocus)} → ${v(r.post30dFocus)}</td>
+          <td style="font-size:11px">${perChan || '—'}</td>
+          <td style="font-size:11px">${csat}</td>
+          <td>${tag(r.outcome)}${r.changePts !== '' && r.changePts !== undefined ? ` (${r.changePts > 0 ? '+' : ''}${r.changePts} pts)` : ''}</td>
+          <td>${conf}${r.needsRequested ? `<div style="font-size:10px;color:rgba(31,27,27,0.6)" title="${escapeHtml(r.needsRequested)}">Needs: ${escapeHtml(String(r.needsRequested).slice(0, 60))}</div>` : ''}</td>
+        </tr>`;
+      }).join('');
+      box.innerHTML = `
+        <h4 style="font-size: 13px; color: var(--leafy); margin-bottom: 8px;">Saved result (ImpactLedger)</h4>
+        <div style="overflow-x:auto;"><table style="font-size:12px; width:100%; border-collapse:collapse;">
+          <thead><tr><th>Agent</th><th>Pre (combined)</th><th>Post 7d</th><th>Post 14d</th><th>Post 30d</th><th>Focus area</th><th>Each scorecard (pre → 30d)</th><th>CSAT Survey</th><th>Outcome</th><th>Confidence</th></tr></thead>
+          <tbody>${body}</tbody></table></div>
+        <div class="evidence-note">Baseline: ${escapeHtml(rows[0].baselineWindow || '')}. Combined = Inbound, Outbound, SMS and Email; CSAT Survey is shown on its own. Audit counts in brackets.</div>`;
+    }
+
     function runImpactAnalysis() {
       const mode = document.getElementById('analyzer-mode').value;
       const resultsContainer = document.getElementById('analyzer-results');
@@ -4668,6 +4750,7 @@
       
       if (resultsContainer) resultsContainer.style.display = 'block';
       if (emptyContainer) emptyContainer.style.display = 'none';
+      renderLedgerPanel(mode, selectedId);
       
       let focusArea = "";
       let sessionDateStr = "";
@@ -4707,7 +4790,7 @@
       const email = safeScorecards.email || [];
       
       if (isTraining) {
-        audits = [...inbound, ...outbound, ...survey, ...sms, ...email];
+        audits = [...inbound, ...outbound, ...sms, ...email]; // CSAT Survey is reported on its own
       } else {
         const isSameAgent = audit => {
           const auditEmail = String(audit.agentEmail || '').toLowerCase();
@@ -4717,7 +4800,6 @@
         audits = [
           ...inbound.filter(isSameAgent),
           ...outbound.filter(isSameAgent),
-          ...survey.filter(isSameAgent),
           ...sms.filter(isSameAgent),
           ...email.filter(isSameAgent)
         ];

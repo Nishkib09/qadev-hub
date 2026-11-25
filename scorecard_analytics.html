@@ -1646,6 +1646,17 @@ button,input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),sel
 
       <!-- ===== COACHING HUB PAGE ===== -->
       <div class="page" id="page-workspace">
+        <div class="card" id="impact-card" style="margin-bottom:16px;padding:16px 18px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+            <div>
+              <strong>Coaching &amp; training impact</strong>
+              <div style="font-size:12px;opacity:.65;">Pre score locked when a session is completed; post scores added at 7, 14 and 30 days. Combined = Inbound, Outbound, SMS, Email (CSAT Survey shown separately).</div>
+            </div>
+            <button class="btn-sm" onclick="loadImpactLedger(true)">Refresh</button>
+          </div>
+          <div id="impact-summary" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;"></div>
+          <div id="impact-table" style="overflow-x:auto;font-size:12px;">Loading…</div>
+        </div>
         <div class="coaching-frame-shell">
           <div class="coaching-frame-toolbar">
             <div>
@@ -1654,7 +1665,7 @@ button,input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),sel
             </div>
             <button class="btn-sm" onclick="openCoachingHub()">Open full screen ↗</button>
           </div>
-          <iframe class="coaching-frame" id="coaching-hub-frame" title="Q&T Coaching and Training Hub" data-src="https://script.google.com/a/macros/food4education.org/s/AKfycbxZ83A13qN_RBNzegUz5_DoZsc-RT1hCvUhOvTuDuoCBeqgsB1m0eMYgp2U1jKrC3V1lg/exec"></iframe>
+          <iframe class="coaching-frame" id="coaching-hub-frame" title="Q&T Coaching and Training Hub" data-src="https://script.google.com/a/macros/food4education.org/s/AKfycbyyuHprdRLMCaViXReU-vpbJ_GpavPHIF5yp77jNkG8fX22DV2rz56rEjmsXfAz-zU0TA/exec"></iframe>
         </div>
       </div>
 
@@ -1724,7 +1735,7 @@ const AUDIT_REFRESH_EVENT_KEY = 'qa_audit_refresh_event';
 const AUDIT_REFRESH_CHANNEL = 'qa-audit-updates';
 const AUDIT_VERSION_POLL_MS = 5000;
 const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw18-Q3jen4eLPoDdW51AVdy12kpDEJD_Y0Rcoiu8Jy82RbFRsfwLNezL9dLTg8IYeUIg/exec';
-const COACHING_HUB_URL = 'https://script.google.com/a/macros/food4education.org/s/AKfycbxZ83A13qN_RBNzegUz5_DoZsc-RT1hCvUhOvTuDuoCBeqgsB1m0eMYgp2U1jKrC3V1lg/exec';
+const COACHING_HUB_URL = 'https://script.google.com/a/macros/food4education.org/s/AKfycbyyuHprdRLMCaViXReU-vpbJ_GpavPHIF5yp77jNkG8fX22DV2rz56rEjmsXfAz-zU0TA/exec';
 const QUALITY_TARGET = 96;
 const FCR_TARGET = 95;
 // Average Handling Time (voice calls only). The scorecard submits the "AHT (Seconds)" field
@@ -4756,7 +4767,7 @@ function navigate(page) {
   document.getElementById('page-' + page)?.classList.add('active');
   document.getElementById('nav-' + page)?.classList.add('active');
   currentPage = page;
-  if (page === 'workspace') loadCoachingHubFrame();
+  if (page === 'workspace') { loadCoachingHubFrame(); loadImpactLedger(); }
 
   const titles = {
     overview: 'Department Overview',
@@ -4773,6 +4784,70 @@ function navigate(page) {
 function loadCoachingHubFrame() {
   const frame = document.getElementById('coaching-hub-frame');
   if (frame && !frame.hasAttribute('src')) frame.src = frame.dataset.src || COACHING_HUB_URL;
+}
+
+// =================== COACHING IMPACT (ImpactLedger) ===================
+let impactLedgerCache = null;
+function impactScriptUrl() {
+  const saved = ['inbound', 'outbound', 'sms', 'email', 'csat']
+    .map(k => localStorage.getItem('url-' + k) || '')
+    .find(u => u.includes('script.google.com'));
+  return saved || DEFAULT_APPS_SCRIPT_URL;
+}
+function impactEsc(v) {
+  return String(v === undefined || v === null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+async function loadImpactLedger(force = false) {
+  const table = document.getElementById('impact-table');
+  const summary = document.getElementById('impact-summary');
+  if (!table) return;
+  if (impactLedgerCache && !force) return renderImpactLedger(impactLedgerCache);
+  table.textContent = 'Loading…';
+  try {
+    const url = impactScriptUrl();
+    const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}action=getImpactLedger&_=${Date.now()}`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const rows = await res.json();
+    if (!Array.isArray(rows)) throw new Error('Unexpected response');
+    impactLedgerCache = rows;
+    renderImpactLedger(rows);
+  } catch (e) {
+    summary.innerHTML = '';
+    table.innerHTML = `<span style="opacity:.7;">Impact results could not be loaded (${impactEsc(e.message)}). They appear once the updated QA lead script is deployed to this dashboard's script link.</span>`;
+  }
+}
+function renderImpactLedger(rows) {
+  const table = document.getElementById('impact-table');
+  const summary = document.getElementById('impact-summary');
+  const v = x => (x === '' || x === null || x === undefined) ? '—' : `${x}%`;
+  const counts = {};
+  rows.forEach(r => { const o = r.outcome || 'Pending'; counts[o] = (counts[o] || 0) + 1; });
+  const judged = (counts.Improved || 0) + (counts.Sustained || 0) + (counts.Declined || 0) + (counts.Flat || 0);
+  const effective = judged ? Math.round(((counts.Improved || 0) + (counts.Sustained || 0)) / judged * 100) : null;
+  const colour = { Improved: COLORS.teal, Sustained: COLORS.teal, Declined: '#d9534f', Flat: '#e0a100' };
+  const chip = (label, value) => `<div style="padding:8px 12px;border:1px solid rgba(0,0,0,.08);border-radius:8px;min-width:110px;"><div style="font-size:11px;opacity:.6;">${label}</div><div style="font-size:18px;font-weight:600;">${value}</div></div>`;
+  summary.innerHTML = chip('Effectiveness rate', effective === null ? '—' : effective + '%') +
+    ['Improved', 'Sustained', 'Declined', 'Flat', 'Not enough audits', 'Pending'].filter(k => counts[k]).map(k => chip(k, counts[k])).join('');
+  if (!rows.length) { table.innerHTML = '<span style="opacity:.7;">No completed sessions in the ledger yet.</span>'; return; }
+  const sorted = rows.slice().sort((a, b) => String(b.sessionDate).localeCompare(String(a.sessionDate))).slice(0, 50);
+  table.innerHTML = `<table style="width:100%;border-collapse:collapse;">
+    <thead><tr style="text-align:left;border-bottom:1px solid rgba(0,0,0,.1);">
+      <th style="padding:6px;">Date</th><th style="padding:6px;">Agent</th><th style="padding:6px;">Type</th><th style="padding:6px;">Focus area</th>
+      <th style="padding:6px;">Pre</th><th style="padding:6px;">7d</th><th style="padding:6px;">14d</th><th style="padding:6px;">30d</th>
+      <th style="padding:6px;">Focus pre → 30d</th><th style="padding:6px;">CSAT Survey</th><th style="padding:6px;">Outcome</th></tr></thead>
+    <tbody>${sorted.map(r => `<tr style="border-bottom:1px solid rgba(0,0,0,.05);">
+      <td style="padding:6px;white-space:nowrap;">${impactEsc(r.sessionDate)}</td>
+      <td style="padding:6px;">${impactEsc(r.agentName || r.agentEmail)}</td>
+      <td style="padding:6px;">${impactEsc(r.sessionType)}</td>
+      <td style="padding:6px;">${impactEsc(r.focusArea)}</td>
+      <td style="padding:6px;">${v(r.preCombined)}</td>
+      <td style="padding:6px;">${v(r.post7dCombined)}</td>
+      <td style="padding:6px;">${v(r.post14dCombined)}</td>
+      <td style="padding:6px;">${v(r.post30dCombined)}</td>
+      <td style="padding:6px;">${v(r.preFocus)} → ${v(r.post30dFocus)}</td>
+      <td style="padding:6px;">${v(r.preCsatSurvey)} → ${v(r.post30dCsatSurvey)}</td>
+      <td style="padding:6px;font-weight:600;color:${colour[r.outcome] || 'inherit'};">${impactEsc(r.outcome || 'Pending')}${r.changePts !== '' && r.changePts !== undefined ? ` <span style="font-weight:400;opacity:.7;">(${r.changePts > 0 ? '+' : ''}${impactEsc(r.changePts)})</span>` : ''}</td>
+    </tr>`).join('')}</tbody></table>`;
 }
 
 function startCoaching(agentName, focusArea, score, sourceAuditId = '', sourceAuditDate = '', agentEmail = '') {
