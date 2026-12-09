@@ -1942,7 +1942,9 @@ function alignRowToHeaders_(sheetHeaders, payloadHeaders, payloadRow) {
       { name: "Rahab Munyua", email: "rahab.munyua@food4education.org" },
       { name: "Lydia Nyambura", email: "lydia.kanyi@food4education.org" },
       { name: "Serah Kanaga", email: "serah.kanaga@food4education.org" },
-      { name: "Sheila Nyambura", email: "sheila.nyambura@food4education.org" }
+      { name: "Sheila Nyambura", email: "sheila.nyambura@food4education.org" },
+      { name: "Sharon Wanjiru", email: "sharon.wanjiru@food4education.org" },
+      { name: "Mary Okoth", email: "mary.okoth@food4education.org" }
     ];
 
     const OWNER_EVALUATOR = Object.freeze({
@@ -1980,7 +1982,7 @@ function alignRowToHeaders_(sheetHeaders, payloadHeaders, payloadRow) {
     agents = agents.filter(agent =>
       !EVALUATOR_ONLY_EMAILS.includes(String(agent.email || '').trim().toLowerCase()));
 
-    const AGENT_ROSTER_VERSION = '2026-09-20-add-five-agents';
+    const AGENT_ROSTER_VERSION = '2026-12-09-add-sharon-mary';
     if (localStorage.getItem('agent_roster_version') !== AGENT_ROSTER_VERSION) {
       defaultAgents
         .forEach(defaultAgent => {
