@@ -1927,14 +1927,11 @@ function alignRowToHeaders_(sheetHeaders, payloadHeaders, payloadRow) {
 
   <script>
     const defaultAgents = [
-      { name: "Brian Gichuhi", email: "brian.gichuhi@food4education.org" },
       { name: "Eddy Wanjiku", email: "eddy.gathogo@food4education.org" },
       { name: "Gerald Macharia", email: "gerald.macharia@food4education.org" },
       { name: "Janipher Achieng", email: "janipher@food4education.org" },
       { name: "Joan Wachira", email: "joan.wachira@food4education.org" },
       { name: "Lilian Kemunto", email: "lilian.kemunto@food4education.org" },
-      { name: "Louisa Chikete", email: "louisa.chikete@food4education.org" },
-      { name: "Magdalene Mukami", email: "magdaline.njeru@food4education.org" },
       { name: "Mindy Achieng", email: "Jackline.mindi@food4education.org" },
       { name: "Nancy Waweru", email: "nancy.waweru@food4education.org" },
       { name: "John Mtana", email: "john.mtana@food4education.org" },
@@ -1981,6 +1978,11 @@ function alignRowToHeaders_(sheetHeaders, payloadHeaders, payloadRow) {
     // Remove evaluator-only people from the agent list in existing browsers.
     agents = agents.filter(agent =>
       !EVALUATOR_ONLY_EMAILS.includes(String(agent.email || '').trim().toLowerCase()));
+
+    // Agents no longer audited: removed from every browser's saved list on load.
+    const REMOVED_AGENT_EMAILS = ['brian.gichuhi@food4education.org', 'magdaline.njeru@food4education.org', 'louisa.chikete@food4education.org'];
+    agents = agents.filter(agent =>
+      !REMOVED_AGENT_EMAILS.includes(String(agent.email || '').trim().toLowerCase()));
 
     const AGENT_ROSTER_VERSION = '2026-12-09-add-sharon-mary';
     if (localStorage.getItem('agent_roster_version') !== AGENT_ROSTER_VERSION) {
