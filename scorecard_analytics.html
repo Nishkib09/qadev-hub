@@ -1652,7 +1652,12 @@ button,input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),sel
               <strong>Coaching &amp; training impact</strong>
               <div style="font-size:12px;opacity:.65;">Pre score locked when a session is completed; post scores added at 7, 14 and 30 days. Combined = Inbound, Outbound, SMS, Email (CSAT Survey shown separately).</div>
             </div>
-            <button class="btn-sm" onclick="loadImpactLedger(true)">Refresh</button>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <select id="impact-year" class="btn-sm" onchange="impactFilterChanged('year')"></select>
+              <select id="impact-term" class="btn-sm" onchange="impactFilterChanged('term')"></select>
+              <select id="impact-month" class="btn-sm" onchange="impactFilterChanged('month')"></select>
+              <button class="btn-sm" onclick="loadImpactLedger(true)">Refresh</button>
+            </div>
           </div>
           <div id="impact-summary" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;"></div>
           <div id="impact-table" style="overflow-x:auto;font-size:12px;">Loading…</div>
@@ -4816,7 +4821,43 @@ async function loadImpactLedger(force = false) {
     table.innerHTML = `<span style="opacity:.7;">Impact results could not be loaded (${impactEsc(e.message)}). They appear once the updated QA lead script is deployed to this dashboard's script link.</span>`;
   }
 }
-function renderImpactLedger(rows) {
+// Year / Term / Month filter (values come from the ledger's own columns).
+const IMPACT_PERIOD = { year: String(new Date().getFullYear()), term: '', month: '' };
+const IMPACT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function impactPeriodOf(r) {
+  const d = String(r.sessionDate || '').slice(0, 10);
+  return { year: d.slice(0, 4) || String(r.year || ''), term: String(r.term || ''), month: d.slice(0, 7) };
+}
+function impactFilterChanged(part) {
+  IMPACT_PERIOD[part] = document.getElementById('impact-' + part).value;
+  if (part === 'year') { IMPACT_PERIOD.term = ''; IMPACT_PERIOD.month = ''; }
+  if (part === 'term') IMPACT_PERIOD.month = '';
+  renderImpactLedger(impactLedgerCache || []);
+}
+function renderImpactFilters(rows) {
+  const ps = rows.map(impactPeriodOf);
+  const fill = (id, label, values, current, fmt) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.innerHTML = `<option value="">${label}</option>` + values.map(v => `<option value="${impactEsc(v)}">${impactEsc(fmt ? fmt(v) : v)}</option>`).join('');
+    el.value = current;
+  };
+  const years = [...new Set(ps.map(p => p.year).filter(Boolean).concat([String(new Date().getFullYear())]))].sort().reverse();
+  fill('impact-year', 'All years', years, IMPACT_PERIOD.year);
+  const inYear = ps.filter(p => !IMPACT_PERIOD.year || p.year === IMPACT_PERIOD.year);
+  fill('impact-term', 'All terms', [...new Set(inYear.map(p => p.term).filter(Boolean))].sort(), IMPACT_PERIOD.term);
+  const inTerm = inYear.filter(p => !IMPACT_PERIOD.term || p.term === IMPACT_PERIOD.term);
+  fill('impact-month', 'All months', [...new Set(inTerm.map(p => p.month).filter(Boolean))].sort(), IMPACT_PERIOD.month,
+    m => `${IMPACT_MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`);
+}
+function renderImpactLedger(allRows) {
+  renderImpactFilters(allRows);
+  const rows = allRows.filter(r => {
+    const p = impactPeriodOf(r);
+    return (!IMPACT_PERIOD.year || p.year === IMPACT_PERIOD.year) &&
+      (!IMPACT_PERIOD.term || p.term === IMPACT_PERIOD.term) &&
+      (!IMPACT_PERIOD.month || p.month === IMPACT_PERIOD.month);
+  });
   const table = document.getElementById('impact-table');
   const summary = document.getElementById('impact-summary');
   const v = x => (x === '' || x === null || x === undefined) ? '—' : `${x}%`;
@@ -4828,7 +4869,7 @@ function renderImpactLedger(rows) {
   const chip = (label, value) => `<div style="padding:8px 12px;border:1px solid rgba(0,0,0,.08);border-radius:8px;min-width:110px;"><div style="font-size:11px;opacity:.6;">${label}</div><div style="font-size:18px;font-weight:600;">${value}</div></div>`;
   summary.innerHTML = chip('Effectiveness rate', effective === null ? '—' : effective + '%') +
     ['Improved', 'Sustained', 'Declined', 'Flat', 'Not enough audits', 'Pending'].filter(k => counts[k]).map(k => chip(k, counts[k])).join('');
-  if (!rows.length) { table.innerHTML = '<span style="opacity:.7;">No completed sessions in the ledger yet.</span>'; return; }
+  if (!rows.length) { table.innerHTML = '<span style="opacity:.7;">No completed sessions in this period.</span>'; return; }
   const sorted = rows.slice().sort((a, b) => String(b.sessionDate).localeCompare(String(a.sessionDate))).slice(0, 50);
   table.innerHTML = `<table style="width:100%;border-collapse:collapse;">
     <thead><tr style="text-align:left;border-bottom:1px solid rgba(0,0,0,.1);">
