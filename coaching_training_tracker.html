@@ -898,6 +898,25 @@
 
   <div class="content-container">
 
+    <!-- Period filter: keeps each year / school term separate -->
+    <div class="control-panel" id="period-bar" style="margin-bottom:16px;">
+      <div class="filter-group">
+        <div class="filter-item">
+          <label for="period-year">Year</label>
+          <select id="period-year" class="select-input" onchange="setPeriod('year', this.value)"></select>
+        </div>
+        <div class="filter-item">
+          <label for="period-term">School term</label>
+          <select id="period-term" class="select-input" onchange="setPeriod('term', this.value)"></select>
+        </div>
+        <div class="filter-item">
+          <label for="period-month">Month</label>
+          <select id="period-month" class="select-input" onchange="setPeriod('month', this.value)"></select>
+        </div>
+      </div>
+      <span id="period-summary" style="font-size:12px; color:rgba(31,27,27,0.6);"></span>
+    </div>
+
     <!-- ==================== TAB 1: DASHBOARD ==================== -->
     <div id="panel-dashboard" class="tab-panel active">
       <div class="workflow-band" aria-label="Closed-loop coaching and training workflow">
@@ -1656,7 +1675,7 @@
             </div>
             <div class="form-group">
               <label for="coach-field-agent">Agent Name *</label>
-              <select id="coach-field-agent" class="form-input" required onchange="syncCoachingAgentIdentity(); refreshCoachingBaseline()">
+              <select id="coach-field-agent" class="form-input" required onchange="syncCoachingAgentIdentity(); refreshCoachingBaseline(); refreshLinkedAuditOptions(); showAgentRecordLink()">
                 <!-- populated -->
               </select>
             </div>
@@ -1668,12 +1687,21 @@
             </div>
             <div class="form-group">
               <label for="coach-field-type">Coaching Type *</label>
-              <select id="coach-field-type" class="form-input" required>
+              <select id="coach-field-type" class="form-input" required onchange="applyCoachingTypeMode()">
                 <option value="1-on-1">1-on-1</option>
                 <option value="Side-by-Side">Side-by-Side</option>
                 <option value="Group">Group</option>
                 <option value="Remote/Call Review">Remote/Call Review</option>
+                <option value="Calibration – Individual">Calibration – Individual agent</option>
+                <option value="Calibration – Team">Calibration – Team (cxteam@)</option>
               </select>
+            </div>
+            <div class="form-group">
+              <label for="coach-field-audit-link">Linked audit <span id="coach-audit-hint" style="font-weight:500;color:rgba(31,27,27,0.5)">(optional)</span></label>
+              <select id="coach-field-audit-link" class="form-input" onchange="pickLinkedAudit()">
+                <option value="">No linked audit</option>
+              </select>
+              <span class="score-help" id="coach-record-link"></span>
             </div>
             <div class="form-group">
               <label for="coach-field-focus">Focus Area *</label>
@@ -2093,8 +2121,11 @@
               db.needsFeedback = response.needsFeedback || { needs: [], feedback: [] };
               db.deescalation = response.deescalation || [];
               db.impact = response.impact || [];
+              db.terms = response.terms || [];
+              db.records = response.records || [];
+              periodMaster = null; // fresh data: rebuild the period filter
               // Save local backup copy
-              localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+              periodSaveCache();
             }
             updateSyncIndicator("sheets");
             onDatabaseLoaded();
@@ -2110,6 +2141,7 @@
     }
 
     function loadDatabaseFromLocal() {
+      periodMaster = null;
       connectionMode = "local";
       document.getElementById('setting-db-mode').value = "local";
       updateSyncIndicator("local");
@@ -2132,7 +2164,101 @@
       loadDatabase();
     }
 
+    // ===== Period filter (Year / School term / Month) =====
+    // Sessions, plans and impact results are filtered by their own date, so
+    // 2026 records stay in 2026 when 2027 starts. Term dates come from the
+    // TermCalendar tab in the tracker (DEFAULT_TERMS is only a fallback).
+    let periodMaster = null;
+    const PERIOD = { year: String(new Date().getFullYear()), term: '', month: '' };
+    const DEFAULT_TERMS = [
+      { year: '2026', term: 'Term 1', startDate: '2026-01-05', endDate: '2026-04-02' },
+      { year: '2026', term: 'Term 2', startDate: '2026-04-27', endDate: '2026-07-31' },
+      { year: '2026', term: 'Term 3', startDate: '2026-08-24', endDate: '2026-10-23' }
+    ];
+    const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const PERIOD_SOURCES = [['coaching', 'date'], ['training', 'date'], ['plans', 'date'], ['impact', 'sessionDate']];
+
+    function periodTerms() { return (db.terms && db.terms.length) ? db.terms : DEFAULT_TERMS; }
+    function periodIso(v) {
+      const s = String(v || '').trim();
+      let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+      m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+      if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+      return '';
+    }
+    function periodOf(v) {
+      const d = periodIso(v);
+      if (!d) return { year: '', term: '', month: '' };
+      const t = periodTerms().find(t => d >= periodIso(t.startDate) && d <= periodIso(t.endDate));
+      return { year: d.slice(0, 4), term: t ? t.term : 'Holiday', month: d.slice(0, 7) };
+    }
+    function periodKeep(item, field) {
+      const p = periodOf(item[field]);
+      if (!p.year) return !PERIOD.year && !PERIOD.term && !PERIOD.month; // undated rows only under "All"
+      if (PERIOD.year && p.year !== PERIOD.year) return false;
+      if (PERIOD.term && p.term !== PERIOD.term) return false;
+      if (PERIOD.month && p.month !== PERIOD.month) return false;
+      return true;
+    }
+    function periodPrepare() {
+      if (!periodMaster) {
+        periodMaster = {};
+        PERIOD_SOURCES.forEach(([key]) => { periodMaster[key] = Array.isArray(db[key]) ? db[key].slice() : []; });
+      }
+      PERIOD_SOURCES.forEach(([key, field]) => { db[key] = periodMaster[key].filter(i => periodKeep(i, field)); });
+      renderPeriodBar();
+    }
+    function periodSaveCache() {
+      const full = Object.assign({}, db);
+      if (periodMaster) PERIOD_SOURCES.forEach(([key]) => { full[key] = periodMaster[key]; });
+      localStorage.setItem('qt_tracker_cache', JSON.stringify(full));
+    }
+    function periodKey(sheetName) {
+      return { CoachingLog: 'coaching', TrainingLog: 'training', ExecutionPlan: 'plans' }[sheetName];
+    }
+    function periodUpsert(sheetName, item) {
+      const key = periodKey(sheetName);
+      if (!periodMaster || !key) return;
+      const arr = periodMaster[key];
+      const idx = arr.findIndex(i => i.id === item.id);
+      if (idx !== -1) arr[idx] = item; else arr.push(item);
+    }
+    function periodRemove(sheetName, id) {
+      const key = periodKey(sheetName);
+      if (!periodMaster || !key) return;
+      periodMaster[key] = periodMaster[key].filter(i => i.id !== id);
+    }
+    function setPeriod(part, value) {
+      PERIOD[part] = value;
+      if (part === 'year') { PERIOD.term = ''; PERIOD.month = ''; }
+      if (part === 'term') PERIOD.month = '';
+      onDatabaseLoaded();
+    }
+    function renderPeriodBar() {
+      const ySel = document.getElementById('period-year');
+      const tSel = document.getElementById('period-term');
+      const mSel = document.getElementById('period-month');
+      if (!ySel || !tSel || !mSel || !periodMaster) return;
+      const all = [];
+      PERIOD_SOURCES.forEach(([key, field]) => periodMaster[key].forEach(i => all.push(periodOf(i[field]))));
+      const years = [...new Set(all.map(p => p.year).filter(Boolean).concat([String(new Date().getFullYear())]))].sort().reverse();
+      ySel.innerHTML = '<option value="">All years</option>' + years.map(y => `<option value="${y}">${y}</option>`).join('');
+      ySel.value = PERIOD.year;
+      const terms = [...new Set(periodTerms().filter(t => !PERIOD.year || String(t.year) === PERIOD.year).map(t => t.term))];
+      tSel.innerHTML = '<option value="">All terms</option>' + terms.concat(['Holiday']).map(t => `<option value="${t}">${t}</option>`).join('');
+      tSel.value = PERIOD.term;
+      const months = [...new Set(all.filter(p => p.month && (!PERIOD.year || p.year === PERIOD.year) && (!PERIOD.term || p.term === PERIOD.term)).map(p => p.month))].sort();
+      mSel.innerHTML = '<option value="">All months</option>' + months.map(m => `<option value="${m}">${MONTH_NAMES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}</option>`).join('');
+      mSel.value = PERIOD.month;
+      const shown = (db.coaching || []).length + (db.training || []).length;
+      const total = periodMaster.coaching.length + periodMaster.training.length;
+      const summary = document.getElementById('period-summary');
+      if (summary) summary.textContent = `Showing ${shown} of ${total} coaching and training sessions`;
+    }
+
     function onDatabaseLoaded() {
+      periodPrepare(); // apply the Year / Term / Month filter
       // Keep newly added agents available even when an older browser cache or
       // spreadsheet response supplies the tracker roster.
       const requiredAgents = [
@@ -2151,7 +2277,7 @@
         else db.agents.push({ ...requiredAgent });
       });
       db.agents.sort((a, b) => a.agentName.localeCompare(b.agentName));
-      localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+      periodSaveCache();
 
       // 1. Populate Dropdowns in forms
       populateDropdowns();
@@ -2335,6 +2461,7 @@
     }
 
     function updateStateLocal(sheetName, item) {
+      periodUpsert(sheetName, item);
       let array = [];
       if (sheetName === 'CoachingLog') array = db.coaching;
       else if (sheetName === 'TrainingLog') array = db.training;
@@ -2347,11 +2474,12 @@
         array.push(item);
       }
       
-      localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+      periodSaveCache();
       onDatabaseLoaded();
     }
 
     function deleteStateLocal(sheetName, id) {
+      periodRemove(sheetName, id);
       if (sheetName === 'CoachingLog') {
         db.coaching = db.coaching.filter(i => i.id !== id);
       } else if (sheetName === 'TrainingLog') {
@@ -2360,7 +2488,7 @@
         db.plans = db.plans.filter(i => i.id !== id);
       }
       
-      localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+      periodSaveCache();
       onDatabaseLoaded();
     }
 
@@ -2428,6 +2556,8 @@
             document.getElementById('coach-field-observations').value = item.observations || '';
             document.getElementById('coach-field-actions').value = item.actionItems || '';
             document.getElementById('coach-field-followup-notes').value = item.followupNotes || '';
+            document.getElementById('coach-field-pre').dataset.auto = (item.precoachingScore === '' || item.precoachingScore == null) ? '1' : '0';
+            applyCoachingTypeMode();
           }
         } else if (type === 'training') {
           document.getElementById('training-modal-title').innerText = "Edit Training Program";
@@ -2458,6 +2588,7 @@
           document.getElementById('coach-field-id').value = 'c_' + Date.now();
           document.getElementById('coach-field-date').value = new Date().toISOString().split('T')[0];
           document.getElementById('coach-field-time').value = '10:00';
+          applyCoachingTypeMode();
         } else if (type === 'training') {
           document.getElementById('training-modal-title').innerText = "Log Training Session";
           document.getElementById('form-training').reset();
@@ -2517,7 +2648,7 @@
 
       saveRecord('CoachingLog', item, () => {
         if (sendEmailChecked) {
-          const agent = db.agents.find(a => a.agentName === item.agentName);
+          const agent = item.agentEmail ? { emailAddress: item.agentEmail } : db.agents.find(a => a.agentName === item.agentName);
           if (agent && agent.emailAddress) {
             if (connectionMode === "sheets" && typeof google !== 'undefined' && google.script && google.script.run) {
               google.script.run
@@ -2558,6 +2689,88 @@
     // Asks the script for the agent's baseline (last 5 audits, or 7-14 days in
     // busy periods, per TrackerSettings) and fills the pre score unless the
     // user has typed their own.
+    // ===== Calibration sessions + linked audits + agent record docs =====
+    const CX_TEAM = { name: 'CX Team', email: 'cxteam@food4education.org' };
+    const AUDIT_LABELS = { inbound: 'Inbound', outbound: 'Outbound', sms: 'SMS', email: 'Email', survey: 'CSAT Survey' };
+
+    function applyCoachingTypeMode() {
+      const type = document.getElementById('coach-field-type').value;
+      const agentSel = document.getElementById('coach-field-agent');
+      const emailField = document.getElementById('coach-field-agent-email');
+      const isTeam = type === 'Calibration – Team';
+      const isCal = type.indexOf('Calibration') === 0;
+      if (isTeam) {
+        if (![...agentSel.options].some(o => o.value === CX_TEAM.name)) agentSel.add(new Option(`${CX_TEAM.name} (${CX_TEAM.email})`, CX_TEAM.name));
+        agentSel.value = CX_TEAM.name;
+        agentSel.disabled = true;
+        emailField.value = CX_TEAM.email;
+      } else {
+        agentSel.disabled = false;
+        if (agentSel.value === CX_TEAM.name) { agentSel.value = ''; emailField.value = ''; }
+        [...agentSel.options].filter(o => o.value === CX_TEAM.name).forEach(o => o.remove());
+      }
+      const hint = document.getElementById('coach-audit-hint');
+      if (hint) hint.textContent = isCal ? '(the audit being calibrated)' : '(optional)';
+      refreshLinkedAuditOptions();
+      showAgentRecordLink();
+      refreshCoachingBaseline();
+    }
+
+    function auditPct(a) {
+      const raw = a.percentageScore;
+      if (raw === undefined || raw === null || raw === '') return '';
+      let n = parseFloat(String(raw).replace('%', ''));
+      if (isNaN(n)) return '';
+      if (n > 0 && n <= 1 && String(raw).indexOf('%') === -1) n = n * 100;
+      return Math.round(n) + '%';
+    }
+
+    function refreshLinkedAuditOptions() {
+      const sel = document.getElementById('coach-field-audit-link');
+      if (!sel) return;
+      const isTeam = document.getElementById('coach-field-type').value === 'Calibration – Team';
+      const agentName = document.getElementById('coach-field-agent').value;
+      const email = String(document.getElementById('coach-field-agent-email').value ||
+        (db.agents.find(a => a.agentName === agentName)?.emailAddress || '')).toLowerCase();
+      const sc = db.scorecards || {};
+      let audits = [];
+      Object.keys(AUDIT_LABELS).forEach(k => (sc[k] || []).forEach(a => { if (a && a.auditId) audits.push({ k, a }); }));
+      if (!isTeam) {
+        audits = audits.filter(({ a }) => (email && String(a.agentEmail || '').toLowerCase() === email) ||
+          (agentName && String(a.agentName || '').toLowerCase() === agentName.toLowerCase()));
+      }
+      const dateOf = a => String(a.auditDate || '').slice(0, 10);
+      audits.sort((x, y) => dateOf(y.a).localeCompare(dateOf(x.a)));
+      audits = audits.slice(0, 80);
+      const current = document.getElementById('coach-field-source-audit-id').value;
+      sel.innerHTML = '<option value="">No linked audit</option>' + audits.map(({ k, a }) =>
+        `<option value="${escapeHtml(String(a.auditId))}" data-type="${escapeHtml(AUDIT_LABELS[k])}" data-date="${escapeHtml(dateOf(a))}">` +
+        `${escapeHtml(dateOf(a))} · ${escapeHtml(AUDIT_LABELS[k])}${isTeam ? ' · ' + escapeHtml(String(a.agentName || '')) : ''} · ${auditPct(a)}</option>`).join('');
+      if (current && !audits.some(x => String(x.a.auditId) === current)) sel.add(new Option(`Linked audit ${current}`, current));
+      sel.value = current || '';
+    }
+
+    function pickLinkedAudit() {
+      const sel = document.getElementById('coach-field-audit-link');
+      const opt = sel.options[sel.selectedIndex];
+      document.getElementById('coach-field-source-audit-id').value = sel.value || '';
+      document.getElementById('coach-field-source-audit-type').value = sel.value ? (opt.dataset.type || '') : '';
+      document.getElementById('coach-field-source-audit-date').value = sel.value ? (opt.dataset.date || '') : '';
+    }
+
+    function showAgentRecordLink() {
+      const span = document.getElementById('coach-record-link');
+      if (!span) return;
+      const agentName = document.getElementById('coach-field-agent').value;
+      const email = String(document.getElementById('coach-field-agent-email').value ||
+        (db.agents.find(a => a.agentName === agentName)?.emailAddress || '')).toLowerCase();
+      if (!email) { span.textContent = ''; return; }
+      const rec = (db.records || []).find(r => String(r.agentEmail || '').toLowerCase() === email);
+      span.innerHTML = rec && rec.docUrl
+        ? `<a href="${escapeHtml(rec.docUrl)}" target="_blank" rel="noopener">📄 Open ${escapeHtml(rec.agentName || 'agent')}'s record doc</a>`
+        : 'A record doc is created in Drive when this session is saved as Completed.';
+    }
+
     function refreshCoachingBaseline() {
       const help = document.getElementById('coach-baseline-help');
       const preField = document.getElementById('coach-field-pre');
@@ -2565,6 +2778,10 @@
       if (!agentName || !help || !preField) return;
       const email = document.getElementById('coach-field-agent-email').value ||
         (db.agents.find(a => a.agentName === agentName)?.emailAddress || '');
+      if (String(email).toLowerCase() === CX_TEAM.email) {
+        help.textContent = 'Team calibration: no single-agent baseline. Link the audit the team calibrated on.';
+        return;
+      }
       const date = document.getElementById('coach-field-date').value;
       const focus = document.getElementById('coach-field-focus').value;
       if (!(connectionMode === 'sheets' && typeof google !== 'undefined' && google.script && google.script.run && google.script.run.getBaselinePreview)) {
@@ -3633,7 +3850,7 @@
           .withSuccessHandler(function() {
             updateSyncIndicator("sheets");
             db.agents.push(agent);
-            localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+            periodSaveCache();
             nameInput.value = "";
             emailInput.value = "";
             onDatabaseLoaded();
@@ -3641,7 +3858,7 @@
           .saveAgent(agent);
       } else {
         db.agents.push(agent);
-        localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+        periodSaveCache();
         nameInput.value = "";
         emailInput.value = "";
         onDatabaseLoaded();
@@ -3657,13 +3874,13 @@
           .withSuccessHandler(function() {
             updateSyncIndicator("sheets");
             db.agents = db.agents.filter(a => a.agentName !== name);
-            localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+            periodSaveCache();
             onDatabaseLoaded();
           })
           .deleteAgent(name);
       } else {
         db.agents = db.agents.filter(a => a.agentName !== name);
-        localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+        periodSaveCache();
         onDatabaseLoaded();
       }
     }
@@ -3674,12 +3891,12 @@
         google.script.run
           .withSuccessHandler(function() {
             updateSyncIndicator("sheets");
-            localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+            periodSaveCache();
             onDatabaseLoaded();
           })
           .saveSettingsData(db.settings);
       } else {
-        localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+        periodSaveCache();
         onDatabaseLoaded();
       }
     }
@@ -3967,7 +4184,7 @@
       db.settings.FormTitlePost = "CX | Post-Training Feedback & Confidence Evaluation";
       db.settings.FormDescPost = "Please rate your confidence and provide feedback on the training session you completed.";
 
-      localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+      periodSaveCache();
     }
 
     function clearLocalDatabase() {
@@ -4000,7 +4217,7 @@
           const imported = JSON.parse(e.target.result);
           if (imported.coaching && imported.training && imported.settings) {
             db = imported;
-            localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+            periodSaveCache();
             // Trigger bulk write on sheets if online
             if (connectionMode === 'sheets' && typeof google !== 'undefined' && google.script && google.script.run) {
               alert("Imported successfully! Uploading records to Google Sheets...");
@@ -4056,7 +4273,7 @@
           { timestamp: "2026-06-11 16:11:55", emailAddress: "john.gitungi@food4education.org", agentFullName: "John Gitungi", angryOrIrateabusiveCustomers: "4 - Confident", repeatComplaintsWhereTheCustomerKeepsEscalatingTheirEmotions: "3 - Moderately confident", callsThatMayRequireSupervisorEscalation: "4 - Confident", q2WhatSpecificallyMakesYouAnxiousOrUnsureInThoseMoments: "Finding the right words to use when handling complaints, especially where the caller has been inconvenienced. The fear is that they may take the words used, twist them to their advantage and post them on social media to attract public attention/ridicule." },
           { timestamp: "2026-06-11 18:08:18", emailAddress: "lilian.kemunto@food4education.org", agentFullName: "Lillian Kemunto Mogusu", angryOrIrateabusiveCustomers: "5 - Very confident", repeatComplaintsWhereTheCustomerKeepsEscalatingTheirEmotions: "5 - Very confident", callsThatMayRequireSupervisorEscalation: "4 - Confident", q2WhatSpecificallyMakesYouAnxiousOrUnsureInThoseMoments: "What makes me anxious is abusive language and system limitations, especially in situations where a child misses a meal even though there was sufficient balance in the account. In such cases, it becomes challenging because the parent is often frustrated and expects an immediate solution that I may not be able to provide directly. This can make it harder to stay fully confident while trying to de-escalate the situation and guide the conversation appropriately." }
         ];
-        localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+        periodSaveCache();
       }
       
       const records = db.deescalation || [];
@@ -4454,7 +4671,7 @@
         db.settings.FormUrlPost = "https://docs.google.com/forms/d/e/mock-post-form/viewform";
         db.settings.FormIdPre = "mock-pre-form";
         db.settings.FormIdPost = "mock-post-form";
-        localStorage.setItem('qt_tracker_cache', JSON.stringify(db));
+        periodSaveCache();
         onDatabaseLoaded();
         alert("Offline Mode: Mock Google Forms linked in local cache!");
       }
