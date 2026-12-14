@@ -1412,8 +1412,12 @@ body{
       <div class="card" style="border-color:var(--teal-md);">
         <div class="card-body" style="background:var(--teal-lt); border-radius:var(--rs); padding: 12px 16px; display: flex; gap: 24px; flex-wrap: wrap;">
           <label style="display:flex; align-items:center; gap:10px; font-size:13px; font-weight:600; color:var(--teal-md); cursor:pointer;">
-            <input type="checkbox" id="training-flag" style="width:16px; height:16px; accent-color:var(--teal-md);">
-            <span id="perfect-interaction-label">Perfect Call</span>
+            <input type="checkbox" id="training-flag" style="width:16px; height:16px; accent-color:var(--teal-md);" onchange="pickPerfectMark('exceeded')">
+            <span id="perfect-interaction-label">Perfect Call (Exceeded Expectations)</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:10px; font-size:13px; font-weight:600; color:var(--teal-md); cursor:pointer;">
+            <input type="checkbox" id="perfect-sop-flag" style="width:16px; height:16px; accent-color:var(--teal-md);" onchange="pickPerfectMark('sop')">
+            <span id="perfect-sop-label">Met SOPs – Perfect Call</span>
           </label>
           <label style="display:flex; align-items:center; gap:10px; font-size:13px; font-weight:600; color:var(--red); cursor:pointer;">
             <input type="checkbox" id="coaching-flag" style="width:16px; height:16px; accent-color:var(--red);">
@@ -3251,13 +3255,9 @@ function alignRowToHeaders_(sheetHeaders, payloadHeaders, payloadRow) {
           autoFillEmail();
         }
         const perfectInteractionLabel = document.getElementById('perfect-interaction-label');
-        if (perfectInteractionLabel) {
-          perfectInteractionLabel.textContent = type === 'sms'
-            ? 'Perfect Chat'
-            : type === 'email-audit'
-              ? 'Perfect Email'
-              : 'Perfect Call';
-        }
+        if (perfectInteractionLabel) perfectInteractionLabel.textContent = perfectMarkLabels(type).exceeded;
+        const perfectSopLabel = document.getElementById('perfect-sop-label');
+        if (perfectSopLabel) perfectSopLabel.textContent = perfectMarkLabels(type).sop;
         const uploadLabel = document.getElementById('upload-label');
         const uploadDesc = document.getElementById('upload-desc');
         const uploadInput = document.getElementById('audio-upload');
@@ -3779,6 +3779,33 @@ function alignRowToHeaders_(sheetHeaders, payloadHeaders, payloadRow) {
       `;
     }
 
+    // ===== Perfect marks: two levels, one at a time =====
+    // Calls: "Perfect Call"; SMS and email audits: "Perfect Chat".
+    function perfectMarkLabels(type) {
+      const noun = (type === 'sms' || type === 'email-audit') ? 'Chat' : 'Call';
+      return { noun, exceeded: `Perfect ${noun} (Exceeded Expectations)`, sop: `Met SOPs – Perfect ${noun}` };
+    }
+    function pickPerfectMark(which) {
+      const ex = document.getElementById('training-flag');
+      const sop = document.getElementById('perfect-sop-flag');
+      if (which === 'exceeded' && ex && ex.checked && sop) sop.checked = false;
+      if (which === 'sop' && sop && sop.checked && ex) ex.checked = false;
+      updateEmailBody();
+    }
+    // Value saved in the sheet's "Perfect Call / Perfect Chat" column.
+    function perfectMarkValue() {
+      const ex = document.getElementById('training-flag');
+      const sop = document.getElementById('perfect-sop-flag');
+      if (ex && ex.checked) return 'Exceeded Expectations';
+      if (sop && sop.checked) return 'Met SOPs';
+      return 'No';
+    }
+    function perfectMarkText() {
+      const l = perfectMarkLabels(currentAuditType);
+      const v = perfectMarkValue();
+      return v === 'Exceeded Expectations' ? l.exceeded : v === 'Met SOPs' ? l.sop : '';
+    }
+
     function updateEmailBody() {
       if (!currentAuditType) return;
       initEmailPanel();
@@ -3883,6 +3910,7 @@ function alignRowToHeaders_(sheetHeaders, payloadHeaders, payloadRow) {
 <p style="margin:0 0 12px 0;">Here is your recent ${scoreText} audited on ${auditDate} for ${phoneNumber}.</p>
 ${crmReasonText}
 <p style="margin:0 0 12px 0;">Total Score: <b>${sPct}</b></p>
+${perfectMarkValue() !== 'No' ? `<p style="margin:0 0 12px 0;">Recognition: <b>${perfectMarkText()}</b></p>` : ''}
 <p style="margin:0 0 4px 0;"><b>Areas of improvement:</b></p>
 ${improvementsText}
 <p style="margin:0 0 4px 0;"><b>General feedback:</b></p>
@@ -4015,18 +4043,15 @@ ${attachmentText}
       const fcrEl = document.getElementById('fcr-select');
       row.push(fcrEl ? fcrEl.value : '');
 
-      const perfectInteractionHeader = currentAuditType === 'sms'
-        ? 'Perfect Chat'
-        : currentAuditType === 'email-audit'
-          ? 'Perfect Email'
-          : 'Perfect Call';
+      // Same column as before; it now records which perfect mark was given.
+      const perfectInteractionHeader = 'Perfect ' + perfectMarkLabels(currentAuditType).noun;
       headers.push('Total Points Earned', 'Max Points Possible', 'Percentage Score', 'Rating', 'General Call Overview / Notes', perfectInteractionHeader, 'Needs Immediate Coaching', 'Call Recording Link', 'Email Sent Status', 'Email Sent Timestamp');
       let trFlag = document.getElementById('training-flag');
       let cFlag = document.getElementById('coaching-flag');
       const isEmailPaused = emailPaused && agEmail;
       const emailStatus = isEmailPaused ? 'Pending' : (agEmail ? 'Sent' : 'No Email Provided');
       const emailTime = isEmailPaused ? '' : (agEmail ? submissionTimestamp : '');
-      row.push(earned, possible, pct + '%', rating, document.getElementById('notes').value, (trFlag && trFlag.checked) ? 'Yes' : 'No', (cFlag && cFlag.checked) ? 'Yes' : 'No', '[UPLOADING...]', emailStatus, emailTime);
+      row.push(earned, possible, pct + '%', rating, document.getElementById('notes').value, perfectMarkValue(), (cFlag && cFlag.checked) ? 'Yes' : 'No', '[UPLOADING...]', emailStatus, emailTime);
 
       // Permanent row identity used to link this audit to coaching and later audits.
       const auditId = (window.crypto && typeof window.crypto.randomUUID === 'function')
@@ -4154,6 +4179,7 @@ ${attachmentText}
 <p style="margin:0 0 12px 0;">Here is your recent ${scoreText} audited on ${auditDateStr} for phone number ${phoneNumStr}.</p>
 ${crmReasonText}
 <p style="margin:0 0 12px 0;">Total Score: <b>${pct}%</b></p>
+${perfectMarkValue() !== 'No' ? `<p style="margin:0 0 12px 0;">Recognition: <b>${perfectMarkText()}</b></p>` : ''}
 <p style="margin:0 0 4px 0;"><b>Areas of improvement:</b></p>
 ${improvementsText}
 <p style="margin:0 0 4px 0;"><b>General feedback:</b></p>
@@ -4255,6 +4281,8 @@ ${attachmentText}
       document.getElementById('notes').value = '';
       const tFlag = document.getElementById('training-flag');
       if (tFlag) tFlag.checked = false;
+      const sFlag = document.getElementById('perfect-sop-flag');
+      if (sFlag) sFlag.checked = false;
       const cFlag = document.getElementById('coaching-flag');
       if (cFlag) cFlag.checked = false;
       clearCallReasonSelection();
