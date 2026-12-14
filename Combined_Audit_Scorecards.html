@@ -3792,7 +3792,7 @@ function alignRowToHeaders_(sheetHeaders, payloadHeaders, payloadRow) {
       if (which === 'sop' && sop && sop.checked && ex) ex.checked = false;
       updateEmailBody();
     }
-    // Value saved in the sheet's "Perfect Call / Perfect Chat" column.
+    // Which mark is ticked (used for the Yes/No column, the far-end "Perfect Mark" column and the email).
     function perfectMarkValue() {
       const ex = document.getElementById('training-flag');
       const sop = document.getElementById('perfect-sop-flag');
@@ -4043,15 +4043,19 @@ ${attachmentText}
       const fcrEl = document.getElementById('fcr-select');
       row.push(fcrEl ? fcrEl.value : '');
 
-      // Same column as before; it now records which perfect mark was given.
-      const perfectInteractionHeader = 'Perfect ' + perfectMarkLabels(currentAuditType).noun;
+      // Existing column keeps its name and Yes/No values so current analysis is unchanged.
+      const perfectInteractionHeader = currentAuditType === 'sms'
+        ? 'Perfect Chat'
+        : currentAuditType === 'email-audit'
+          ? 'Perfect Email'
+          : 'Perfect Call';
       headers.push('Total Points Earned', 'Max Points Possible', 'Percentage Score', 'Rating', 'General Call Overview / Notes', perfectInteractionHeader, 'Needs Immediate Coaching', 'Call Recording Link', 'Email Sent Status', 'Email Sent Timestamp');
       let trFlag = document.getElementById('training-flag');
       let cFlag = document.getElementById('coaching-flag');
       const isEmailPaused = emailPaused && agEmail;
       const emailStatus = isEmailPaused ? 'Pending' : (agEmail ? 'Sent' : 'No Email Provided');
       const emailTime = isEmailPaused ? '' : (agEmail ? submissionTimestamp : '');
-      row.push(earned, possible, pct + '%', rating, document.getElementById('notes').value, perfectMarkValue(), (cFlag && cFlag.checked) ? 'Yes' : 'No', '[UPLOADING...]', emailStatus, emailTime);
+      row.push(earned, possible, pct + '%', rating, document.getElementById('notes').value, (perfectMarkValue() !== 'No') ? 'Yes' : 'No', (cFlag && cFlag.checked) ? 'Yes' : 'No', '[UPLOADING...]', emailStatus, emailTime);
 
       // Permanent row identity used to link this audit to coaching and later audits.
       const auditId = (window.crypto && typeof window.crypto.randomUUID === 'function')
@@ -4059,6 +4063,9 @@ ${attachmentText}
         : `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       headers.push('Audit ID');
       row.push(auditId);
+      // Which perfect mark was given goes in a new column at the far end of the sheet.
+      headers.push('Perfect Mark');
+      row.push(perfectMarkText());
 
       const audioInput = document.getElementById('audio-upload');
       let filesPayload = [];
